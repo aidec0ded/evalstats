@@ -1,7 +1,7 @@
 [project]
 name = "evalstats"
 version = "0.1.0"
-description = "Add your description here"
+description = "Error bars, significance tests and rater agreement for LLM evals"
 readme = "README.md"
 authors = [
     { name = "aidec0ded", email = "robert@aidecoded.ai" }

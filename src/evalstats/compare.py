@@ -1,7 +1,10 @@
 """Compare two systems scored on the same items."""
 
+from typing import Any, cast
+
 import numpy as np
 from numpy.typing import ArrayLike
+from statsmodels.stats.contingency_tables import mcnemar  # pyright: ignore  (no type information)
 
 
 def _bootstrap_range(
@@ -48,3 +51,28 @@ def paired_bootstrap_ci(
         raise ValueError("a and b must have one score each for the same items")
     diffs = x - y
     return float(diffs.mean()), _bootstrap_range(diffs, clusters, n_boot, alpha, seed)
+
+
+def paired_permutation_p(a: ArrayLike, b: ArrayLike, n_perm: int = 10_000, seed: int = 0) -> float:
+    """How often a gap this big would appear by luck if a and b were equally good."""
+    x, y = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
+    if len(x) != len(y):
+        raise ValueError("a and b must have one score each for the same items")
+    d = x - y
+    rng = np.random.default_rng(seed)
+    signs = rng.choice([-1.0, 1.0], size=(n_perm, len(d)))
+    null = np.abs((signs * d).mean(axis=1))
+    return float((1 + (null >= abs(d.mean())).sum()) / (1 + n_perm))
+
+
+def mcnemar_p(a: ArrayLike, b: ArrayLike) -> float:
+    """The same question for pass/fail results, using McNemar's exact test."""
+    x, y = np.asarray(a), np.asarray(b)
+    if len(x) != len(y):
+        raise ValueError("a and b must have one score each for the same items")
+    if not (np.isin(x, [0, 1]).all() and np.isin(y, [0, 1]).all()):
+        raise ValueError("mcnemar_p needs pass/fail results: 0 or 1, or True or False")
+    x, y = x.astype(bool), y.astype(bool)
+    table = [[(x & y).sum(), (x & ~y).sum()], [(~x & y).sum(), (~x & ~y).sum()]]
+    result = cast(Any, mcnemar(table, exact=True))
+    return float(result.pvalue)

@@ -1,8 +1,18 @@
+from typing import Literal
+
+import krippendorff
 import numpy as np
 import pytest
 from sklearn.metrics import cohen_kappa_score
 
-from evalstats.agreement import cohen_kappa, cohen_kappa_ci, judge_rates, judge_rates_ci
+from evalstats.agreement import (
+    cohen_kappa,
+    cohen_kappa_ci,
+    judge_rates,
+    judge_rates_ci,
+    krippendorff_alpha,
+    krippendorff_alpha_ci,
+)
 
 # 100 stories: humans pass 20 and fail 80.
 HUMAN = [1] * 20 + [0] * 80
@@ -48,3 +58,41 @@ def test_bad_inputs_are_rejected() -> None:
         cohen_kappa([1, 0, 1], [1, 0])
     with pytest.raises(ValueError, match="pass/fail"):
         judge_rates([1, 3, 5], [2, 3, 4])
+
+
+def ratings_with_gaps() -> np.ndarray:
+    """4 raters, 60 stories, ratings from 1 to 5, and about 30% of labels missing."""
+    rng = np.random.default_rng(0)
+    quality = rng.integers(1, 6, size=60)
+    ratings = np.clip(quality + rng.integers(-1, 2, size=(4, 60)), 1, 5).astype(float)
+    ratings[rng.random((4, 60)) < 0.3] = np.nan
+    return ratings
+
+
+@pytest.mark.parametrize("level", ["nominal", "ordinal", "interval"])
+def test_alpha_matches_reference_package_with_missing_labels(
+    level: Literal["nominal", "ordinal", "interval"],
+) -> None:
+    ratings = ratings_with_gaps()
+    expected = krippendorff.alpha(reliability_data=ratings, level_of_measurement=level)
+    assert krippendorff_alpha(ratings, level) == pytest.approx(expected)
+
+
+def test_alpha_is_one_for_perfect_agreement() -> None:
+    assert krippendorff_alpha([[1, 0, 1, 0], [1, 0, 1, np.nan], [1, 0, 1, 0]]) == 1
+
+
+def test_ordinal_gives_credit_for_near_misses() -> None:
+    ratings = ratings_with_gaps()
+    assert krippendorff_alpha(ratings, "ordinal") > krippendorff_alpha(ratings, "nominal") + 0.3
+
+
+def test_alpha_range_contains_the_measured_value() -> None:
+    ratings = ratings_with_gaps()
+    lo, hi = krippendorff_alpha_ci(ratings, "ordinal", n_boot=1000)
+    assert lo < krippendorff_alpha(ratings, "ordinal") < hi
+
+
+def test_alpha_rejects_unknown_levels() -> None:
+    with pytest.raises(ValueError, match="nominal, ordinal or interval"):
+        krippendorff_alpha([[1, 0], [1, 0]], "ratings")

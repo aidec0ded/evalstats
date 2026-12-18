@@ -99,3 +99,55 @@ def judge_rates_ci(
         _bootstrap_range(_true_pass, h, j, clusters, n_boot, alpha, seed),
         _bootstrap_range(_true_fail, h, j, clusters, n_boot, alpha, seed),
     )
+
+
+def _label_counts(matrix: ArrayLike) -> tuple[Labels, Labels]:
+    """The distinct labels, and how many raters gave each label to each item."""
+    m = np.asarray(matrix, dtype=float)
+    if m.ndim != 2:
+        raise ValueError("matrix needs one row per rater and one column per item")
+    values = np.unique(m[~np.isnan(m)])
+    return values, np.stack([(m == v).sum(axis=0) for v in values], axis=1)
+
+
+def _alpha(values: Labels, counts: Labels, level: str) -> float:
+    counts = counts[counts.sum(axis=1) >= 2]  # an item with one label has no pair to compare
+    per_item = counts.sum(axis=1, keepdims=True)
+    pairs = (counts / (per_item - 1)).T @ counts - np.diag((counts / (per_item - 1)).sum(axis=0))
+    totals = counts.sum(axis=0)
+    if level == "nominal":  # any two different labels are equally far apart
+        distance = (values[:, None] != values[None, :]).astype(float)
+    elif level == "ordinal":  # distance depends on how many labels lie in between
+        position = np.cumsum(totals) - totals / 2
+        distance = (position[:, None] - position[None, :]) ** 2
+    elif level == "interval":  # distance is the numeric gap, squared
+        distance = (values[:, None] - values[None, :]) ** 2
+    else:
+        raise ValueError("level must be nominal, ordinal or interval")
+    expected = float((np.outer(totals, totals) * distance).sum())
+    if expected == 0:
+        return float("nan")
+    return 1 - float((totals.sum() - 1) * (pairs * distance).sum()) / expected
+
+
+def krippendorff_alpha(matrix: ArrayLike, level: str = "nominal") -> float:
+    """Agreement beyond chance for any number of raters. Use NaN for missing labels."""
+    values, counts = _label_counts(matrix)
+    return _alpha(values, counts, level)
+
+
+def krippendorff_alpha_ci(
+    matrix: ArrayLike,
+    level: str = "nominal",
+    n_boot: int = 10_000,
+    alpha: float = 0.05,
+    seed: int = 0,
+    clusters: ArrayLike | None = None,
+) -> tuple[float, float]:
+    """Range for Krippendorff's alpha, resampling items (or whole clusters of items)."""
+    values, counts = _label_counts(matrix)
+
+    def stat(drawn: Labels, _: Labels) -> float:
+        return _alpha(values, drawn, level)
+
+    return _bootstrap_range(stat, counts, counts, clusters, n_boot, alpha, seed)

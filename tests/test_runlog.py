@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-from research_template.runlog import finish_run, start_run
+from evalstats.runlog import finish_run, start_run
 
 
 def test_run_records_config_and_metrics(tmp_path: Path) -> None:
